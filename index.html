@@ -27,11 +27,16 @@ th:nth-child(-n+4),td:nth-child(-n+4){text-align:left}tbody tr{background:#14281
 <button id="pause">Pause</button>
 </div>
 <div class="row">
-<label>Delta fee %<input id="fd" type="number" step="0.005" value="0.03"></label>
-<label>Delta cap (% premium)<input id="cd" type="number" step="0.5" value="10"></label>
+<label>Delta fee %<input id="fd" type="number" step="0.005" value="0.01"></label>
+<label>Delta cap (% premium)<input id="cd" type="number" step="0.5" value="3.5"></label>
 <label>GST on Delta %<input id="gst" type="number" value="18"></label>
 <label>Bybit fee %<input id="fb" type="number" step="0.005" value="0.03"></label>
 <label>Bybit cap (% premium)<input id="cb" type="number" step="0.5" value="7"></label>
+</div>
+<div class="row">
+<label>Alert: diff % isse zyada<input id="aP" type="number" value="100"></label>
+<label>Alert: min qty (coin)<input id="aQ" type="number" step="0.001" value="0"></label>
+<button id="alarm">Alert ON karein</button><span id="aMsg" class="m" style="align-self:flex-end;padding:9px"></span>
 </div>
 <div class="row">
 <div class="card">Matched contracts<b id="cM">–</b></div><div class="card">Bybit dearer than Delta<b id="cD">–</b></div>
@@ -90,9 +95,28 @@ async function refresh(){
  const cur=$("expiry").value,ex=[...new Set(data.map(r=>r.e))].sort();
  if(cur&&!ex.includes(cur))ex.push(cur);
  $("expiry").innerHTML='<option value="">All expiries</option>'+ex.map(e=>`<option>${e}</option>`).join("");$("expiry").value=cur;
- draw();busy=false;left=EVERY;
+ draw();check();busy=false;left=EVERY;
 }
 const f=v=>v==null?"–":v.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+let audio=null,seen=new Map();
+function beep(){if(!audio)return;audio.resume();for(let i=0;i<3;i++){const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*.35;o.frequency.value=950;g.gain.value=.25;o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.22)}}
+// Alert filters se alag, saare assets par. Ek hi contract dobara tabhi bajega jab wo 5 minute gayab rahe.
+function check(){
+ if(!audio)return;
+ const lim=parseFloat($("aP").value),q=+$("aQ").value||0,now=Date.now(),fresh=[];
+ if(!(lim>=0))return;
+ for(const r of data){
+  const pct=(r.b.bid-r.d.ask)/r.d.ask*100,qty=Math.min(r.d.qty??0,r.b.qty??0);
+  if(pct<=lim||(q&&qty<q))continue;
+  const k=[r.a,r.e,r.s,r.c].join(" ");
+  if(!seen.has(k)||now-seen.get(k)>300000)fresh.push(`${k}: ${pct.toFixed(0)}% (Delta ask ${r.d.ask}, Bybit bid ${r.b.bid})`);
+  seen.set(k,now);
+ }
+ if(!fresh.length)return;
+ beep();$("aMsg").textContent=new Date().toLocaleTimeString()+" · "+fresh[0]+(fresh.length>1?` +${fresh.length-1} aur`:"");
+ document.title="🔔 "+fresh.length+" opportunity";
+ try{if(Notification.permission==="granted")new Notification("Options opportunity",{body:fresh.slice(0,4).join("\n")})}catch(e){}
+}
 function draw(){
  const v=id=>+$(id).value||0;
  const fee=(spot,px,rate,cap)=>Math.min(spot*rate/100,px*cap/100);
@@ -106,7 +130,12 @@ function draw(){
  $("body").innerHTML=rows.map(r=>`<tr><td>${r.a}<td>${r.e}<td>${r.s.toLocaleString("en-US")}<td class="${r.c==="C"?"g":"r"}">${r.c==="C"?"Call":"Put"}<td>${f(r.d.bid)}<td>${f(r.d.ask)}<td>${f(r.b.bid)}<td>${f(r.b.ask)}<td>${r.d.qty==null?"–":+r.d.qty.toFixed(4)}<td>${r.b.qty??"–"}<td>Delta<td class="g">${f(r.diff)}<td class="g">${r.pct.toFixed(2)}%<td class="${r.net>0?"g":"d"}">${f(r.net)}</tr>`).join("")||'<tr><td colspan="14">Abhi filter ke hisaab se koi opportunity nahi hai.</td></tr>';
 }
 document.querySelectorAll("select,input").forEach(e=>e.addEventListener("input",draw));
+$("alarm").onclick=()=>{
+ if(audio){audio.close();audio=null;$("alarm").textContent="Alert ON karein";$("aMsg").textContent="";document.title="Options Cross Scanner";return}
+ audio=new AudioContext();seen.clear();beep();$("alarm").textContent="Alert OFF karein";$("aMsg").textContent="Alert chalu hai";
+ try{Notification.requestPermission()}catch(e){}
+};
 $("pause").onclick=()=>{paused=!paused;$("pause").textContent=paused?"Resume":"Pause"};
-setInterval(()=>{if(paused||busy)return;if(--left<=0)refresh();$("cT").textContent=Math.max(left,0)+"s"},1000);
+new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),1000)"],{type:"text/javascript"}))).onmessage=()=>{if(paused||busy)return;if(--left<=0)refresh();$("cT").textContent=Math.max(left,0)+"s"};
 refresh();
 </script></body></html>
